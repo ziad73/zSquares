@@ -94,6 +94,29 @@ io.on('connection', (socket) => {
     io.to(gameId).emit('join', { game })
   })
 
+  // claim a ball
+  socket.on('play', ({ gameId, ballId } = {}) => {
+    const player = players.get(socket.id)
+    if (!player) return
+
+    const game = games.get(gameId)
+    if (!game || player.gameId !== gameId) return
+
+    const index = Number(ballId)
+    if (!Number.isInteger(index) || index < 0 || index >= game.balls) return
+
+    // First claim wins — never overwrite an existing color
+    if (game.state[index]) return
+
+    // Use the server-side color, not anything the client sent
+    game.state[index] = player.color
+    console.log(`play: ${player.color} claimed ball ${index} in ${gameId}`)
+
+    // Phase 4: update only the player who moved.
+    // Phase 5 replaces this with a room-wide broadcast.
+    socket.emit('update', { game })
+  })
+
   socket.on('disconnect', (reason) => {
     console.log(`disconnected: ${socket.id} (${reason})`)
 

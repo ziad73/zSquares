@@ -15,6 +15,8 @@ const gameIdEl = document.getElementById('game-id')
 const playerRoleEl = document.getElementById('player-role')
 const gameStatusEl = document.getElementById('game-status')
 const playersEl = document.getElementById('players')
+const boardPanelEl = document.getElementById('board-panel')
+const boardEl = document.getElementById('board')
 
 const shareUrlEl = document.getElementById('share-url')
 const copyBtn = document.getElementById('copy-url')
@@ -25,6 +27,9 @@ let game = null
 
 // The color the server assigned to this connection, if any.
 let myColor = null
+
+// Number of ball buttons currently rendered (0 until a game is joined).
+let boardBallCount = 0
 
 let copyFeedbackTimer = null
 
@@ -67,6 +72,53 @@ function joinGame(gameId) {
   socket.emit('join', { gameId })
 }
 
+// Create the ball buttons once; rebuild only if the count changes.
+function buildBoard(count) {
+  if (count === boardBallCount) return
+
+  boardBallCount = count
+  const balls = []
+
+  for (let i = 0; i < count; i++) {
+    const ball = document.createElement('button')
+    ball.type = 'button'
+    ball.className = 'ball'
+    ball.dataset.ballId = String(i)
+    ball.textContent = String(i + 1)
+    balls.push(ball)
+  }
+
+  boardEl.replaceChildren(...balls)
+}
+
+// Paint each ball from game.state and disable claimed balls.
+function renderBoard() {
+  if (!game || !myColor) {
+    boardPanelEl.hidden = true
+    return
+  }
+
+  boardPanelEl.hidden = false
+  const state = game.state ?? {}
+
+  for (const ball of boardEl.children) {
+    const ballId = Number(ball.dataset.ballId)
+    const color = state[ballId]
+
+    ball.className = 'ball'
+
+    if (color) {
+      ball.classList.add('ball--claimed', `ball--${color.toLowerCase()}`)
+    }
+
+    ball.disabled = Boolean(color) || !socket.connected
+    ball.setAttribute(
+      'aria-label',
+      color ? `Ball ${ballId + 1}, claimed by ${color}` : `Ball ${ballId + 1}`,
+    )
+  }
+}
+
 // Draw the game's player list and this connection's color.
 function renderGame() {
   if (!game) return
@@ -106,6 +158,10 @@ function renderGame() {
 
   // Once in a game, keep New Game / Join Game disabled.
   setConnected(socket.connected)
+
+  // Draw the board and its current claims.
+  buildBoard(game.balls)
+  renderBoard()
 }
 
 // --- Connection events ---
@@ -131,6 +187,7 @@ socket.on('connect_error', (err) => {
   setStatus('offline', `Connection failed: ${err.message}`)
   myColor = null
   setConnected(false)
+  renderBoard()
 })
 
 // Connection was lost after it had been established.
@@ -139,6 +196,7 @@ socket.on('disconnect', (reason) => {
   setStatus('offline', `Disconnected (${reason})`)
   myColor = null
   setConnected(false)
+  renderBoard()
 })
 
 // Manager-level reconnect events
@@ -191,6 +249,24 @@ socket.on('joinError', ({ message }) => {
   joinGameBtn.textContent = 'Join Game'
   setConnected(socket.connected)
   setGameMessage(message)
+})
+
+// --- Phase 4: play ---
+
+boardEl.addEventListener('click', (event) => {
+  const ball = event.target.closest('.ball')
+  if (!ball || ball.disabled) return
+  if (!game || !myColor) return
+
+  const ballId = Number(ball.dataset.ballId)
+  if (game.state[ballId]) return
+
+  socket.emit('play', { gameId: game.id, ballId })
+})
+
+socket.on('update', ({ game: updatedGame }) => {
+  game = updatedGame
+  renderGame()
 })
 
 // --- Share link ---
