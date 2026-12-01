@@ -15,12 +15,28 @@
         <span id="status-text">Connecting…</span>
       </p>
 
-      <p class="client-id">
-        Client ID: <code id="client-id">—</code>
-      </p>
+      <p class="client-id">Client ID: <code id="client-id">—</code></p>
+
+      <hr class="divider" />
+
+      <section class="actions">
+        <button id="new-game" class="btn btn--primary" type="button" disabled>New Game</button>
+      </section>
+
+      <section id="game-info" class="game-info" hidden>
+        <p class="game-line">Game ID: <code id="game-id">—</code></p>
+
+        <p class="muted">Share this link so others can join:</p>
+
+        <div class="share">
+          <input id="share-url" class="share__input" type="text" readonly />
+          <button id="copy-url" class="btn" type="button">Copy</button>
+        </div>
+
+        <p id="copy-feedback" class="feedback" hidden>Copied!</p>
+      </section>
     </main>
 
-    <!-- Served automatically by Socket.IO; no npm install on the client -->
     <script src="/socket.io/socket.io.js"></script>
     <script src="/index.js"></script>
   </body>
