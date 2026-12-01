@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Multiplayer Balls</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="app">
+      <h1>Multiplayer Balls</h1>
+
+      <p id="status" class="status" data-state="connecting">
+        <span class="dot"></span>
+        <span id="status-text">Connecting…</span>
+      </p>
+
+      <p class="client-id">
+        Client ID: <code id="client-id">—</code>
+      </p>
+    </main>
+
+    <!-- Served automatically by Socket.IO; no npm install on the client -->
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/index.js"></script>
+  </body>
+</html>
