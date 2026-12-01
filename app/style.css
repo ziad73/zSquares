@@ -189,3 +189,66 @@ h1 {
   color: var(--green);
   font-size: 0.85rem;
 }
+
+.message {
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.8rem;
+  color: #ffd7db;
+  font-size: 0.9rem;
+  background: rgba(255, 93, 108, 0.12);
+  border: 1px solid rgba(255, 93, 108, 0.35);
+  border-radius: 8px;
+}
+
+.player-role {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.game-status {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.players {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.player {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+}
+
+.color-dot {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.color-dot--red {
+  background: var(--red);
+}
+
+.color-dot--green {
+  background: var(--green);
+}
+
+.color-dot--blue {
+  background: var(--blue);
+}

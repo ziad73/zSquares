@@ -21,10 +21,17 @@
 
       <section class="actions">
         <button id="new-game" class="btn btn--primary" type="button" disabled>New Game</button>
+        <button id="join-game" class="btn" type="button" disabled>Join Game</button>
       </section>
+
+      <p id="game-message" class="message" hidden></p>
 
       <section id="game-info" class="game-info" hidden>
         <p class="game-line">Game ID: <code id="game-id">—</code></p>
+
+        <p id="player-role" class="player-role" hidden></p>
+        <p id="game-status" class="game-status" hidden></p>
+        <ul id="players" class="players" hidden></ul>
 
         <p class="muted">Share this link so others can join:</p>
 

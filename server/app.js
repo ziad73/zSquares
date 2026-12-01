@@ -11,17 +11,27 @@ const io = new Server(server) // Socket.IO upgrades this same server
 const PORT = process.env.PORT || 3000
 const clientDir = path.join(import.meta.dirname, '../app')
 
+const COLORS = ['Red', 'Green', 'Blue']
+
 // In-memory game store: gameId -> game
 const games = new Map()
 
+// Which game/color each connection belongs to: socket.id -> { gameId, color }
+const players = new Map()
+
 // Serve index.html, index.js, style.css from /app
 app.use(express.static(clientDir))
+
+// Pick the first color not already used in this game.
+function firstFreeColor(game) {
+  return COLORS.find((color) => !game.clients.some((client) => client.color === color))
+}
 
 // Handle Socket.IO connections
 io.on('connection', (socket) => {
   console.log(`connected: ${socket.id}`)
 
-  // responed with clientId to the client
+  // responded with clientId to the client
   socket.emit('connected', { clientId: socket.id })
 
   // create a new game
@@ -37,12 +47,76 @@ io.on('connection', (socket) => {
     games.set(gameId, game)
     console.log(`game created: ${gameId}`)
 
-    // resond with the game object to the client
+    // responded with the game object to the client
     socket.emit('create', { game })
+  })
+
+  // join an existing game
+  socket.on('join', ({ gameId } = {}) => {
+    const game = games.get(gameId)
+
+    if (!game) {
+      socket.emit('joinError', { message: 'Game not found' })
+      return
+    }
+
+    // A connection can only be in one game at a time
+    const existing = players.get(socket.id)
+    if (existing) {
+      if (existing.gameId === gameId) {
+        socket.emit('join', { game })
+      } else {
+        socket.emit('joinError', { message: 'You are already in another game' })
+      }
+      return
+    }
+
+    if (game.clients.length >= 3) {
+      socket.emit('joinError', { message: 'Game is full' })
+      return
+    }
+
+    const color = firstFreeColor(game)
+    if (!color) {
+      socket.emit('joinError', { message: 'No colors available' })
+      return
+    }
+
+    // Add the player and remember their game/color for later phases
+    game.clients.push({ clientId: socket.id, color })
+    players.set(socket.id, { gameId, color })
+
+    // Put this socket in the game's room so we can broadcast to it
+    socket.join(gameId)
+    console.log(`joined: ${socket.id} -> ${gameId} as ${color}`)
+
+    // Tell every player in the game's room (including the newcomer)
+    io.to(gameId).emit('join', { game })
   })
 
   socket.on('disconnect', (reason) => {
     console.log(`disconnected: ${socket.id} (${reason})`)
+
+    // delete disconnected player from the game
+    const player = players.get(socket.id)
+    if (!player) return
+
+    players.delete(socket.id)
+
+    const game = games.get(player.gameId)
+    if (!game) return
+
+    // Free the slot/color
+    game.clients = game.clients.filter((client) => client.clientId !== socket.id)
+
+    if (game.clients.length === 0) {
+      games.delete(player.gameId)
+      console.log(`game removed: ${player.gameId}`)
+      return
+    }
+
+    // Remaining players get the updated player list
+    io.to(player.gameId).emit('join', { game })
   })
 })
 
