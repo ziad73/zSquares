@@ -10,7 +10,7 @@ Create a room, share the link, and race your friends to claim the board.
 
 ![zSquares game screenshot](docs/screenshot.png)
 
-[Features](#features) · [Getting Started](#getting-started) · [How to Play](#how-to-play) · [Socket.IO Protocol](#socketio-protocol) · [Project Structure](#project-structure)
+[Demo](#demo) · [Features](#features) · [Getting Started](#getting-started) · [How to Play](#how-to-play) · [Socket.IO Protocol](#socketio-protocol) · [Project Structure](#project-structure)
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520.11-339933?logo=node.js&logoColor=white)
 ![Socket.IO](https://img.shields.io/badge/Socket.IO-4.x-010101?logo=socket.io&logoColor=white)
@@ -28,6 +28,15 @@ same board, colors, scores, and final result.
 
 The interface is built with vanilla JavaScript and CSS, a responsive grid, and a
 pixel-art theme with self-hosted arcade fonts.
+
+## Demo
+
+[![zSquares gameplay demo](docs/demo.gif)](https://github.com/ziad73/zSquares/raw/main/docs/demo.mp4)
+
+_Silent, looping preview. Click the demo to open the full-quality MP4._
+
+> GitHub does not render repository-hosted MP4 files inline, so the README uses a
+> GIF preview. The MP4 is available at [`docs/demo.mp4`](docs/demo.mp4).
 
 ## Features
 
@@ -193,6 +202,8 @@ The server is authoritative:
 │   ├── index.js
 │   └── style.css
 ├── docs/
+│   ├── demo.gif
+│   ├── demo.mp4
 │   └── screenshot.png
 ├── server/
 │   └── app.js
