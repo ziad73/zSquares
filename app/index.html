@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Multiplayer Cells</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
@@ -19,45 +20,45 @@
 
       <hr class="divider" />
 
-      <form id="new-game-form" class="new-game">
-        <label class="field">
-          <span>Cells</span>
-          <input
-            id="cells-input"
-            type="number"
-            min="1"
-            max="200"
-            value="20"
-            required
-          />
-        </label>
+      <div id="actions" class="actions">
+        <button id="new-game" class="btn btn--primary" type="button" disabled>
+          New Game
+        </button>
+        <button id="join-game" class="btn" type="button" disabled>
+          Join Game
+        </button>
+      </div>
 
-        <label class="field">
-          <span>Players</span>
-          <input
-            id="players-input"
-            type="number"
-            min="1"
-            max="8"
-            value="3"
-            required
-          />
-        </label>
-
-        <div class="actions">
-          <button id="new-game" class="btn btn--primary" type="submit" disabled>
-            New Game
-          </button>
-          <button id="join-game" class="btn" type="button" disabled>
-            Join Game
-          </button>
-        </div>
-      </form>
-
-      <p id="game-message" class="message" hidden></p>
+      <section id="welcome" class="welcome">
+        <h2 class="welcome__title">How to play</h2>
+        <p class="welcome__text">
+          Claim empty cells in your color. When the board is full, the player
+          with the most cells wins.
+        </p>
+        <ol class="welcome__steps">
+          <li>
+            <span class="welcome__num">1</span>
+            <span><strong>Create</strong> a board with 1–200 cells.</span>
+          </li>
+          <li>
+            <span class="welcome__num">2</span>
+            <span><strong>Share</strong> the link with up to 8 players.</span>
+          </li>
+          <li>
+            <span class="welcome__num">3</span>
+            <span><strong>Click or tap</strong> an empty cell to claim it.</span>
+          </li>
+        </ol>
+      </section>
 
       <section id="game-info" class="game-info" hidden>
-        <p class="game-line">Game ID: <code id="game-id">—</code></p>
+        <div class="game-line game-line--id">
+          <span class="game-line__label">Game ID</span>
+          <button id="copy-id" class="btn btn--small" type="button">
+            Copy ID
+          </button>
+          <code id="game-id">—</code>
+        </div>
 
         <p id="player-role" class="player-role" hidden></p>
         <p id="game-status" class="game-status" hidden></p>
@@ -66,15 +67,30 @@
         <p class="muted">Share this link so others can join:</p>
 
         <div class="share">
-          <input id="share-url" class="share__input" type="text" readonly />
-          <button id="copy-url" class="btn" type="button">Copy</button>
+          <textarea
+            id="share-url"
+            class="share__input"
+            rows="2"
+            readonly
+            spellcheck="false"
+            aria-label="Share link"
+          ></textarea>
+          <button id="copy-url" class="btn" type="button">Copy Link</button>
         </div>
 
         <p id="copy-feedback" class="feedback" hidden>Copied!</p>
+
+        <div class="game-actions">
+          <button id="leave-game" class="btn btn--danger" type="button">
+            Leave Game
+          </button>
+        </div>
       </section>
 
       <section id="board-panel" class="board-panel" hidden>
-        <p class="board-hint">Click a cell to claim it for your color.</p>
+        <p id="board-hint" class="board-hint">
+          Click or tap an empty cell to claim it for your color.
+        </p>
 
         <p id="winner" class="winner" hidden></p>
 
@@ -82,6 +98,149 @@
 
         <div id="scores" class="scores" hidden></div>
       </section>
+
+      <dialog
+        id="new-game-dialog"
+        class="modal"
+        aria-labelledby="new-game-dialog-title"
+        aria-describedby="new-game-dialog-text"
+      >
+        <form id="new-game-form" class="modal__panel" novalidate>
+          <h2 id="new-game-dialog-title" class="modal__title">New Game</h2>
+          <p id="new-game-dialog-text" class="modal__text">
+            Choose the board size and number of players.
+          </p>
+
+          <div class="new-game">
+            <label class="field">
+              <span>Cells <small class="field__hint">1–200</small></span>
+              <input
+                id="cells-input"
+                type="number"
+                min="1"
+                max="200"
+                inputmode="numeric"
+                value="20"
+                required
+              />
+            </label>
+
+            <label class="field">
+              <span>Players <small class="field__hint">1–8</small></span>
+              <input
+                id="players-input"
+                type="number"
+                min="1"
+                max="8"
+                inputmode="numeric"
+                value="3"
+                required
+              />
+            </label>
+          </div>
+
+          <p id="new-game-error" class="modal__error" role="alert" hidden></p>
+
+          <div class="modal__actions">
+            <button id="create-game" class="btn btn--primary" type="submit">
+              Create Game
+            </button>
+            <button id="new-game-cancel" class="btn" type="button">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="join-dialog" class="modal" aria-labelledby="join-dialog-title">
+        <form id="join-form" class="modal__panel" novalidate>
+          <h2 id="join-dialog-title" class="modal__title">Join Game</h2>
+          <p class="modal__text">
+            Enter the game ID or paste the share link you received.
+          </p>
+
+          <label class="field">
+            <span>Game ID or link</span>
+            <input
+              id="join-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Game ID or share link"
+            />
+          </label>
+
+          <p id="join-error" class="modal__error" role="alert" hidden></p>
+
+          <div class="modal__actions">
+            <button id="join-submit" class="btn btn--primary" type="submit">
+              Join
+            </button>
+            <button id="join-cancel" class="btn" type="button">Cancel</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog
+        id="leave-dialog"
+        class="modal"
+        aria-labelledby="leave-dialog-title"
+        aria-describedby="leave-dialog-text"
+      >
+        <div class="modal__panel">
+          <h2 id="leave-dialog-title" class="modal__title">Leave Game?</h2>
+          <p id="leave-dialog-text" class="modal__text">
+            You will return to the lobby and can create or join another game.
+          </p>
+          <div class="modal__actions">
+            <button id="leave-confirm" class="btn btn--danger" type="button">
+              Leave Game
+            </button>
+            <button id="leave-stay" class="btn" type="button">Stay</button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog
+        id="game-over-dialog"
+        class="modal"
+        aria-labelledby="game-over-title"
+        aria-describedby="game-over-text"
+      >
+        <div class="modal__panel">
+          <h2 id="game-over-title" class="modal__title">Game Over</h2>
+          <p id="game-over-text" class="modal__text"></p>
+          <div class="modal__actions">
+            <button id="game-over-leave" class="btn btn--primary" type="button">
+              Leave Game
+            </button>
+            <button id="game-over-view" class="btn" type="button">
+              View Board
+            </button>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog
+        id="message-dialog"
+        class="modal"
+        aria-labelledby="message-dialog-title"
+        aria-describedby="message-dialog-text"
+      >
+        <div class="modal__panel">
+          <h2 id="message-dialog-title" class="modal__title">Notice</h2>
+          <p id="message-dialog-text" class="modal__text"></p>
+          <div class="modal__actions">
+            <button
+              id="message-dialog-ok"
+              class="btn btn--primary"
+              type="button"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      </dialog>
     </main>
 
     <script src="/socket.io/socket.io.js"></script>

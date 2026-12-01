@@ -52,6 +52,51 @@ function firstFreeColor(game) {
   )
 }
 
+// Remove a player from their game, clean up their claims, and notify the room.
+// A finished game keeps its final board so the result never changes.
+function removePlayerFromGame(socketId) {
+  const player = playerSessions.get(socketId)
+  if (!player) return { player: null, game: null }
+
+  playerSessions.delete(socketId)
+
+  const game = games.get(player.gameId)
+  if (!game) return { player, game: null }
+
+  if (game.finished) {
+    // Keep the final roster and board intact. Mark the player as left so
+    // remaining players can still resolve every claimed cell and score.
+    const client = game.clients.find((item) => item.clientId === socketId)
+    if (client) client.left = true
+
+    const activeClients = game.clients.filter((item) => !item.left)
+    if (activeClients.length === 0) {
+      games.delete(player.gameId)
+      console.log(`game removed: ${player.gameId}`)
+      return { player, game: null }
+    }
+
+    io.to(game.id).emit('join', { game })
+    return { player, game }
+  }
+
+  game.clients = game.clients.filter((client) => client.clientId !== socketId)
+
+  if (game.clients.length === 0) {
+    games.delete(player.gameId)
+    console.log(`game removed: ${player.gameId}`)
+    return { player, game: null }
+  }
+
+  // Remove the leaver's claims so the next player does not inherit them.
+  for (const [cellId, color] of Object.entries(game.state)) {
+    if (color === player.color) delete game.state[cellId]
+  }
+
+  io.to(game.id).emit('join', { game })
+  return { player, game }
+}
+
 // Handle Socket.IO connections
 io.on('connection', (socket) => {
   console.log(`connected: ${socket.id}`)
@@ -100,6 +145,7 @@ io.on('connection', (socket) => {
       state: {},
       colors: makeColors(playerCount),
       nextPlayerNumber: 1,
+      finished: false,
     }
     // store the game in memory
     games.set(gameId, game)
@@ -128,6 +174,11 @@ io.on('connection', (socket) => {
       } else {
         socket.emit('joinError', { message: 'You are already in another game' })
       }
+      return
+    }
+
+    if (game.finished) {
+      socket.emit('joinError', { message: 'Game has already ended' })
       return
     }
 
@@ -169,44 +220,46 @@ io.on('connection', (socket) => {
     // First claim wins — never overwrite an existing color
     if (game.state[index]) return
 
+    // A finished game has no playable cells.
+    if (game.finished) return
+
     // Use the server-side color, not anything the client sent
     game.state[index] = player.color
     console.log(`play: P${player.number} claimed cell ${index} in ${gameId}`)
+
+    if (Object.keys(game.state).length === game.cells) {
+      game.finished = true
+      console.log(`game over: ${gameId}`)
+      io.to(gameId).emit('gameOver', { game })
+      return
+    }
 
     // Instant feedback to the mover; the Phase 5 interval
     // broadcasts the same state to the whole room every 500 ms.
     socket.emit('update', { game })
   })
 
-  socket.on('disconnect', (reason) => {
-    console.log(`disconnected: ${socket.id} (${reason})`)
-
-    // delete disconnected player from the game
+  // Leave the current game without disconnecting the socket.
+  socket.on('leave', () => {
     const player = playerSessions.get(socket.id)
-    if (!player) return
-
-    playerSessions.delete(socket.id)
-
-    const game = games.get(player.gameId)
-    if (!game) return
-
-    // Free the slot/color
-    game.clients = game.clients.filter((client) => client.clientId !== socket.id)
-
-    if (game.clients.length === 0) {
-      games.delete(player.gameId)
-      console.log(`game removed: ${player.gameId}`)
+    if (!player) {
+      socket.emit('leaveError', { message: 'You are not in a game' })
       return
     }
 
-    // Optional: remove the leaver's claims so the next player
-    // doesn't inherit their cells when the color is reused.
-    for (const [cellId, color] of Object.entries(game.state)) {
-      if (color === player.color) delete game.state[cellId]
-    }
+    // Leave the room before notifying it so the leaver does not receive
+    // the updated join event after the client resets to the lobby.
+    socket.leave(player.gameId)
+    const { game } = removePlayerFromGame(socket.id)
+    socket.emit('left', { gameId: player.gameId, gameDeleted: !game })
+    console.log(`left: ${socket.id} -> ${player.gameId}`)
+  })
 
-    // Remaining players get the updated player list
-    io.to(player.gameId).emit('join', { game })
+  socket.on('disconnect', (reason) => {
+    console.log(`disconnected: ${socket.id} (${reason})`)
+
+    if (!playerSessions.has(socket.id)) return
+    removePlayerFromGame(socket.id)
   })
 })
 
