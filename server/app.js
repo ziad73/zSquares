@@ -11,20 +11,45 @@ const io = new Server(server) // Socket.IO upgrades this same server
 const PORT = process.env.PORT || 3000
 const clientDir = path.join(import.meta.dirname, '../app')
 
-const COLORS = ['Red', 'Green', 'Blue']
+// Keep these in sync with the input limits in app/index.html and app/index.js.
+const MAX_CELLS = 200
+const MAX_PLAYERS = 8
 
 // In-memory game store: gameId -> game
 const games = new Map()
 
-// Which game/color each connection belongs to: socket.id -> { gameId, color }
-const players = new Map()
+// Which game/player each connection belongs to: socket.id -> { gameId, color, number }
+const playerSessions = new Map()
 
 // Serve index.html, index.js, style.css from /app
 app.use(express.static(clientDir))
 
-// Pick the first color not already used in this game.
+// Build a random, distinct palette: evenly spaced hues with a random start.
+function makeColors(count) {
+  const start = Math.random() * 360
+  const step = 360 / count
+
+  const colors = Array.from({ length: count }, (_, index) => {
+    const hue = (start + index * step) % 360
+    return `hsl(${hue.toFixed(1)}, 70%, 65%)`
+  })
+
+  // Shuffle so join order does not follow hue order.
+  for (let i = colors.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const temp = colors[i]
+    colors[i] = colors[j]
+    colors[j] = temp
+  }
+
+  return colors
+}
+
+// Pick the first color in this game's palette that is not assigned yet.
 function firstFreeColor(game) {
-  return COLORS.find((color) => !game.clients.some((client) => client.color === color))
+  return game.colors.find(
+    (color) => !game.clients.some((client) => client.color === color),
+  )
 }
 
 // Handle Socket.IO connections
@@ -35,17 +60,52 @@ io.on('connection', (socket) => {
   socket.emit('connected', { clientId: socket.id })
 
   // create a new game
-  socket.on('create', () => {
+  socket.on('create', ({ cells, players } = {}) => {
+    if (playerSessions.has(socket.id)) {
+      socket.emit('createError', { message: 'You are already in a game' })
+      return
+    }
+
+    const cellCount = Number(cells)
+    const playerCount = Number(players)
+
+    if (
+      !Number.isInteger(cellCount) ||
+      cellCount < 1 ||
+      cellCount > MAX_CELLS
+    ) {
+      socket.emit('createError', {
+        message: `Cells must be between 1 and ${MAX_CELLS}`,
+      })
+      return
+    }
+
+    if (
+      !Number.isInteger(playerCount) ||
+      playerCount < 1 ||
+      playerCount > MAX_PLAYERS
+    ) {
+      socket.emit('createError', {
+        message: `Players must be between 1 and ${MAX_PLAYERS}`,
+      })
+      return
+    }
+
     const gameId = randomUUID()
     const game = {
       id: gameId,
-      balls: 20,
+      cells: cellCount,
+      maxPlayers: playerCount,
       clients: [],
       state: {},
+      colors: makeColors(playerCount),
+      nextPlayerNumber: 1,
     }
     // store the game in memory
     games.set(gameId, game)
-    console.log(`game created: ${gameId}`)
+    console.log(
+      `game created: ${gameId} (${cellCount} cells, ${playerCount} players)`,
+    )
 
     // responded with the game object to the client
     socket.emit('create', { game })
@@ -61,7 +121,7 @@ io.on('connection', (socket) => {
     }
 
     // A connection can only be in one game at a time
-    const existing = players.get(socket.id)
+    const existing = playerSessions.get(socket.id)
     if (existing) {
       if (existing.gameId === gameId) {
         socket.emit('join', { game })
@@ -71,7 +131,7 @@ io.on('connection', (socket) => {
       return
     }
 
-    if (game.clients.length >= 3) {
+    if (game.clients.length >= game.maxPlayers) {
       socket.emit('joinError', { message: 'Game is full' })
       return
     }
@@ -82,35 +142,36 @@ io.on('connection', (socket) => {
       return
     }
 
-    // Add the player and remember their game/color for later phases
-    game.clients.push({ clientId: socket.id, color })
-    players.set(socket.id, { gameId, color })
+    // Add the player and remember their game/color/number for later
+    const number = game.nextPlayerNumber++
+    game.clients.push({ clientId: socket.id, color, number })
+    playerSessions.set(socket.id, { gameId, color, number })
 
     // Put this socket in the game's room so we can broadcast to it
     socket.join(gameId)
-    console.log(`joined: ${socket.id} -> ${gameId} as ${color}`)
+    console.log(`joined: ${socket.id} -> ${gameId} as P${number} (${color})`)
 
     // Tell every player in the game's room (including the newcomer)
     io.to(gameId).emit('join', { game })
   })
 
-  // claim a ball
-  socket.on('play', ({ gameId, ballId } = {}) => {
-    const player = players.get(socket.id)
+  // claim a cell
+  socket.on('play', ({ gameId, cellId } = {}) => {
+    const player = playerSessions.get(socket.id)
     if (!player) return
 
     const game = games.get(gameId)
     if (!game || player.gameId !== gameId) return
 
-    const index = Number(ballId)
-    if (!Number.isInteger(index) || index < 0 || index >= game.balls) return
+    const index = Number(cellId)
+    if (!Number.isInteger(index) || index < 0 || index >= game.cells) return
 
     // First claim wins — never overwrite an existing color
     if (game.state[index]) return
 
     // Use the server-side color, not anything the client sent
     game.state[index] = player.color
-    console.log(`play: ${player.color} claimed ball ${index} in ${gameId}`)
+    console.log(`play: P${player.number} claimed cell ${index} in ${gameId}`)
 
     // Instant feedback to the mover; the Phase 5 interval
     // broadcasts the same state to the whole room every 500 ms.
@@ -121,10 +182,10 @@ io.on('connection', (socket) => {
     console.log(`disconnected: ${socket.id} (${reason})`)
 
     // delete disconnected player from the game
-    const player = players.get(socket.id)
+    const player = playerSessions.get(socket.id)
     if (!player) return
 
-    players.delete(socket.id)
+    playerSessions.delete(socket.id)
 
     const game = games.get(player.gameId)
     if (!game) return
@@ -139,9 +200,9 @@ io.on('connection', (socket) => {
     }
 
     // Optional: remove the leaver's claims so the next player
-    // doesn't inherit their balls when the color is reused.
-    for (const [ballId, color] of Object.entries(game.state)) {
-      if (color === player.color) delete game.state[ballId]
+    // doesn't inherit their cells when the color is reused.
+    for (const [cellId, color] of Object.entries(game.state)) {
+      if (color === player.color) delete game.state[cellId]
     }
 
     // Remaining players get the updated player list

@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Multiplayer Balls</title>
+    <title>Multiplayer Cells</title>
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <main class="app">
-      <h1>Multiplayer Balls</h1>
+      <h1>Multiplayer Cells</h1>
 
       <p id="status" class="status" data-state="connecting">
         <span class="dot"></span>
@@ -19,10 +19,40 @@
 
       <hr class="divider" />
 
-      <section class="actions">
-        <button id="new-game" class="btn btn--primary" type="button" disabled>New Game</button>
-        <button id="join-game" class="btn" type="button" disabled>Join Game</button>
-      </section>
+      <form id="new-game-form" class="new-game">
+        <label class="field">
+          <span>Cells</span>
+          <input
+            id="cells-input"
+            type="number"
+            min="1"
+            max="200"
+            value="20"
+            required
+          />
+        </label>
+
+        <label class="field">
+          <span>Players</span>
+          <input
+            id="players-input"
+            type="number"
+            min="1"
+            max="8"
+            value="3"
+            required
+          />
+        </label>
+
+        <div class="actions">
+          <button id="new-game" class="btn btn--primary" type="submit" disabled>
+            New Game
+          </button>
+          <button id="join-game" class="btn" type="button" disabled>
+            Join Game
+          </button>
+        </div>
+      </form>
 
       <p id="game-message" class="message" hidden></p>
 
@@ -42,8 +72,9 @@
 
         <p id="copy-feedback" class="feedback" hidden>Copied!</p>
       </section>
+
       <section id="board-panel" class="board-panel" hidden>
-        <p class="board-hint">Click a ball to claim it for your color.</p>
+        <p class="board-hint">Click a cell to claim it for your color.</p>
 
         <p id="winner" class="winner" hidden></p>
 
