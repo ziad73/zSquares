@@ -1,6 +1,8 @@
 // manage UI and trigger/recieve events from the server
 const socket = io()
 
+const COLORS = ['Red', 'Green', 'Blue']
+
 // --- DOM references ---
 const statusEl = document.getElementById('status')
 const statusText = document.getElementById('status-text')
@@ -17,6 +19,8 @@ const gameStatusEl = document.getElementById('game-status')
 const playersEl = document.getElementById('players')
 const boardPanelEl = document.getElementById('board-panel')
 const boardEl = document.getElementById('board')
+const scoresEl = document.getElementById('scores')
+const winnerEl = document.getElementById('winner')
 
 const shareUrlEl = document.getElementById('share-url')
 const copyBtn = document.getElementById('copy-url')
@@ -119,6 +123,43 @@ function renderBoard() {
   }
 }
 
+// Tally claimed balls per color and announce a winner when the board is full.
+function renderScores() {
+  if (!game) return
+
+  const counts = Object.fromEntries(COLORS.map((color) => [color, 0]))
+
+  for (const color of Object.values(game.state ?? {})) {
+    if (counts[color] !== undefined) counts[color] += 1
+  }
+
+  scoresEl.hidden = false
+  scoresEl.replaceChildren(
+    ...COLORS.map((color) => {
+      const chip = document.createElement('span')
+      chip.className = `score score--${color.toLowerCase()}`
+      chip.textContent = `${color}: ${counts[color]}`
+      return chip
+    }),
+  )
+
+  const claimed = Object.keys(game.state ?? {}).length
+
+  if (claimed < game.balls) {
+    winnerEl.hidden = true
+    return
+  }
+
+  const best = Math.max(...Object.values(counts))
+  const leaders = COLORS.filter((color) => counts[color] === best)
+
+  winnerEl.hidden = false
+  winnerEl.textContent =
+    leaders.length === 1
+      ? `${leaders[0]} wins with ${best} balls!`
+      : `Tie: ${leaders.join(' & ')} with ${best} balls each`
+}
+
 // Draw the game's player list and this connection's color.
 function renderGame() {
   if (!game) return
@@ -159,9 +200,10 @@ function renderGame() {
   // Once in a game, keep New Game / Join Game disabled.
   setConnected(socket.connected)
 
-  // Draw the board and its current claims.
+  // Draw the board, then refresh scores/winner from the same state.
   buildBoard(game.balls)
   renderBoard()
+  renderScores()
 }
 
 // --- Connection events ---

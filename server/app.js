@@ -112,8 +112,8 @@ io.on('connection', (socket) => {
     game.state[index] = player.color
     console.log(`play: ${player.color} claimed ball ${index} in ${gameId}`)
 
-    // Phase 4: update only the player who moved.
-    // Phase 5 replaces this with a room-wide broadcast.
+    // Instant feedback to the mover; the Phase 5 interval
+    // broadcasts the same state to the whole room every 500 ms.
     socket.emit('update', { game })
   })
 
@@ -138,10 +138,25 @@ io.on('connection', (socket) => {
       return
     }
 
+    // Optional: remove the leaver's claims so the next player
+    // doesn't inherit their balls when the color is reused.
+    for (const [ballId, color] of Object.entries(game.state)) {
+      if (color === player.color) delete game.state[ballId]
+    }
+
     // Remaining players get the updated player list
     io.to(player.gameId).emit('join', { game })
   })
 })
+
+// Broadcast each active game's state to its room every 500 ms.
+setInterval(() => {
+  for (const game of games.values()) {
+    if (game.clients.length === 0) continue
+
+    io.to(game.id).emit('update', { game })
+  }
+}, 500)
 
 server.listen(PORT, () => {
   console.log(`Server running at http://localhost:${PORT}`)

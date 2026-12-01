@@ -318,3 +318,50 @@ h1 {
   background: var(--blue);
   box-shadow: 0 0 18px rgba(74, 141, 255, 0.35);
 }
+
+.winner {
+  margin: 0 0 0.75rem;
+  padding: 0.6rem 0.8rem;
+  font-weight: 600;
+  color: #07130d;
+  background: var(--green);
+  border-radius: 8px;
+}
+
+.scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.score {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+}
+
+.score::before {
+  content: '';
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.score--red::before {
+  background: var(--red);
+}
+
+.score--green::before {
+  background: var(--green);
+}
+
+.score--blue::before {
+  background: var(--blue);
+}
