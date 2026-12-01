@@ -1,17 +1,36 @@
 {
-  "name": "multi-player-game",
+  "name": "zsquares",
   "version": "0.0.1",
-  "description": "A simple multi-player game, who dominates the board wins",
+  "description": "A real-time multiplayer cell-claiming game with a pixel-art interface.",
   "type": "module",
   "main": "server/app.js",
   "scripts": {
     "start": "node server/app.js",
     "dev": "node --watch server/app.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "check": "node --check server/app.js && node --check app/index.js",
+    "test": "npm run check"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "multiplayer",
+    "socket.io",
+    "express",
+    "game",
+    "pixel-art",
+    "javascript"
+  ],
+  "author": "Ziad",
   "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ziad73/zSquares.git"
+  },
+  "homepage": "https://github.com/ziad73/zSquares#readme",
+  "bugs": {
+    "url": "https://github.com/ziad73/zSquares/issues"
+  },
+  "engines": {
+    "node": ">=20.11.0"
+  },
   "dependencies": {
     "express": "^5.3.0",
     "socket.io": "^4.8.4"

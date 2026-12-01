@@ -3,3 +3,7 @@ npm-debug.log*
 .env
 .DS_Store
 coverage/
+
+# Local reference material
+workfow.pdf
+app/some-pixel-style.css
