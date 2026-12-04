@@ -7,8 +7,10 @@
   "scripts": {
     "start": "node server/app.js",
     "dev": "node --watch server/app.js",
-    "check": "node --check server/app.js && node --check app/index.js",
-    "test": "npm run check"
+    "check": "node --check server/app.js && node --check server/redis.js && node --check server/store.js && node --check app/index.js",
+    "test": "npm run check",
+    "redis:up": "docker run -d --rm --name zsquares-redis -p ${REDIS_PORT:-6379}:6379 redis:7-alpine",
+    "redis:down": "docker stop zsquares-redis"
   },
   "keywords": [
     "multiplayer",
@@ -33,6 +35,13 @@
   },
   "dependencies": {
     "express": "^5.3.0",
+    "redis": "^6.4.0",
     "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }
