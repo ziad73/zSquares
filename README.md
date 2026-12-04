@@ -10,7 +10,7 @@ Create a room, share the link, and race your friends to claim the board.
 
 ![zSquares game screenshot](docs/screenshot.png)
 
-[Demo](#demo) · [Features](#features) · [Getting Started](#getting-started) · [How to Play](#how-to-play) · [Socket.IO Protocol](#socketio-protocol) · [Project Structure](#project-structure)
+[Demo](#demo) · [Features](#features) · [Getting Started](#getting-started) · [How to Play](#how-to-play) · [System Design](#system-design) · [Project Structure](#project-structure)
 
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520.11-339933?logo=node.js&logoColor=white)
 ![Socket.IO](https://img.shields.io/badge/Socket.IO-4.x-010101?logo=socket.io&logoColor=white)
@@ -56,13 +56,13 @@ _Silent, looping preview. Click the demo to open the full-quality MP4._
 
 ## Tech Stack
 
-| Layer     | Technology                                  |
-| --------- | ------------------------------------------- |
-| Runtime   | Node.js 20.11+                              |
-| Server    | Express 5, Socket.IO 4                      |
-| Frontend  | Vanilla JavaScript, HTML, CSS               |
-| Storage   | In-memory `Map` (no database)               |
-| Typography| Self-hosted Press Start 2P and VT323 fonts   |
+| Layer      | Technology                                 |
+| ---------- | ------------------------------------------ |
+| Runtime    | Node.js 20.11+                             |
+| Server     | Express 5, Socket.IO 4                     |
+| Frontend   | Vanilla JavaScript, HTML, CSS              |
+| Storage    | In-memory `Map` (no database)              |
+| Typography | Self-hosted Press Start 2P and VT323 fonts |
 
 ## Getting Started
 
@@ -96,12 +96,12 @@ PORT=4000 npm start
 
 ### Scripts
 
-| Command       | Description                                      |
-| ------------- | ------------------------------------------------ |
-| `npm run dev` | Start the server with Node.js watch mode         |
-| `npm start`   | Start the server normally                        |
-| `npm run check` | Run syntax checks on the server and client    |
-| `npm test`    | Alias for `npm run check`                        |
+| Command         | Description                                |
+| --------------- | ------------------------------------------ |
+| `npm run dev`   | Start the server with Node.js watch mode   |
+| `npm start`     | Start the server normally                  |
+| `npm run check` | Run syntax checks on the server and client |
+| `npm test`      | Alias for `npm run check`                  |
 
 > There is currently no behavioral test suite configured. `npm test` runs the
 > syntax checks used during development.
@@ -141,50 +141,45 @@ The server is authoritative:
 - Finished games keep their final roster and board so results stay stable when
   players leave.
 
-## Socket.IO Protocol
+## System Design
 
-### Client → Server
+Target single-instance design: one Node.js process serves the app and handles all Socket.IO traffic. Redis is the planned source of truth for game metadata and game state; the current build still keeps them in the in-memory `Map`s described above.
 
-| Event    | Payload                 | Purpose                                      |
-| -------- | ----------------------- | -------------------------------------------- |
-| `create` | `{ cells, players }`    | Create a new game                            |
-| `join`   | `{ gameId }`            | Join a game by ID                            |
-| `play`   | `{ gameId, cellId }`    | Claim a cell                                 |
-| `leave`  | —                       | Leave the current game without disconnecting |
+```mermaid
+flowchart TB
+    subgraph Browsers["Players' browsers"]
+        A["Player A<br/>vanilla JS client"]
+        B["Player B<br/>vanilla JS client"]
+    end
 
-### Server → Client
+    subgraph Node["Single Node.js process"]
+        HTTP["HTTP server"]
+        EX["Express<br/>(static app/)"]
+        IO["Socket.IO<br/>(events + rooms)"]
+        ROOMS[("Socket.IO rooms<br/>keyed by gameId")]
+        STORE["Game store"]
+        SWEEP["Sweeper<br/>grace expiry"]
+        BC["Broadcaster<br/>every 500 ms"]
 
-| Event        | Payload                          | Purpose                                      |
-| ------------ | -------------------------------- | -------------------------------------------- |
-| `connected`  | `{ clientId }`                   | Initial connection handshake                 |
-| `create`     | `{ game }`                       | Game created                                 |
-| `createError`| `{ message }`                    | Invalid create request                       |
-| `join`       | `{ game }`                       | Join succeeded or room state changed         |
-| `joinError`  | `{ message }`                    | Game missing, full, or already finished      |
-| `update`     | `{ game }`                       | Board/player state update                    |
-| `gameOver`   | `{ game }`                       | The board is full and the game has ended     |
-| `leaveError` | `{ message }`                    | Leave request could not be processed         |
-| `left`       | `{ gameId, gameDeleted }`        | Leave confirmed; `gameDeleted` is a boolean  |
+        HTTP --- EX
+        HTTP --- IO
+        IO --- ROOMS
+        IO --- STORE
+        BC --> STORE
+        SWEEP --> STORE
+    end
 
-### Game object
+    subgraph Redis["Redis (source of truth)"]
+        GM[("Game metadata<br/>game:{id}")]
+        GS[("Game state<br/>game:{id}:state")]
+    end
 
-```js
-{
-  id: "uuid",
-  cells: 20,
-  maxPlayers: 4,
-  clients: [
-    { clientId: "socket-id", color: "hsl(...)", number: 1, left?: true }
-  ],
-  state: {
-    // cellId: player color
-    0: "hsl(...)",
-    3: "hsl(...)"
-  },
-  colors: ["hsl(...)", "hsl(...)"],
-  nextPlayerNumber: 2,
-  finished: false
-}
+    A <-->|"HTTP + WebSocket"| HTTP
+    B <-->|"HTTP + WebSocket"| HTTP
+    STORE <--> Redis
+
+    classDef store fill:#1b2740,stroke:#5be38a,color:#e8f0ff;
+    class ROOMS,GM,GS store;
 ```
 
 ## Project Structure
