@@ -1,8 +1,10 @@
 import express from 'express'
 import { createServer } from 'node:http'
-import { randomUUID } from 'node:crypto'
 import { Server } from 'socket.io'
 import path from 'node:path'
+
+import { connectRedis } from './redis.js'
+import { store } from './store.js' // CRUD atomic helper functions for redis store
 
 const app = express()
 const server = createServer(app) // the ONE server
@@ -14,12 +16,6 @@ const clientDir = path.join(import.meta.dirname, '../app')
 // Keep these in sync with the input limits in app/index.html and app/index.js.
 const MAX_CELLS = 200
 const MAX_PLAYERS = 8
-
-// In-memory game store: gameId -> game
-const games = new Map()
-
-// Which game/player each connection belongs to: socket.id -> { gameId, color, number }
-const playerSessions = new Map()
 
 // Serve index.html, index.js, style.css from /app
 app.use(express.static(clientDir))
@@ -45,56 +41,11 @@ function makeColors(count) {
   return colors
 }
 
-// Pick the first color in this game's palette that is not assigned yet.
-function firstFreeColor(game) {
-  return game.colors.find(
-    (color) => !game.clients.some((client) => client.color === color),
-  )
-}
-
-// Remove a player from their game, clean up their claims, and notify the room.
-// A finished game keeps its final board so the result never changes.
-function removePlayerFromGame(socketId) {
-  const player = playerSessions.get(socketId)
-  if (!player) return { player: null, game: null }
-
-  playerSessions.delete(socketId)
-
-  const game = games.get(player.gameId)
-  if (!game) return { player, game: null }
-
-  if (game.finished) {
-    // Keep the final roster and board intact. Mark the player as left so
-    // remaining players can still resolve every claimed cell and score.
-    const client = game.clients.find((item) => item.clientId === socketId)
-    if (client) client.left = true
-
-    const activeClients = game.clients.filter((item) => !item.left)
-    if (activeClients.length === 0) {
-      games.delete(player.gameId)
-      console.log(`game removed: ${player.gameId}`)
-      return { player, game: null }
-    }
-
-    io.to(game.id).emit('join', { game })
-    return { player, game }
-  }
-
-  game.clients = game.clients.filter((client) => client.clientId !== socketId)
-
-  if (game.clients.length === 0) {
-    games.delete(player.gameId)
-    console.log(`game removed: ${player.gameId}`)
-    return { player, game: null }
-  }
-
-  // Remove the leaver's claims so the next player does not inherit them.
-  for (const [cellId, color] of Object.entries(game.state)) {
-    if (color === player.color) delete game.state[cellId]
-  }
-
-  io.to(game.id).emit('join', { game })
-  return { player, game }
+// Push the current room state to everyone in the game's room.
+async function emitRoomGame(gameId) {
+  const game = await store.getGame(gameId)
+  if (game) io.to(gameId).emit('join', { game })
+  return game
 }
 
 // Handle Socket.IO connections
@@ -105,172 +56,202 @@ io.on('connection', (socket) => {
   socket.emit('connected', { clientId: socket.id })
 
   // create a new game
-  socket.on('create', ({ cells, players } = {}) => {
-    if (playerSessions.has(socket.id)) {
-      socket.emit('createError', { message: 'You are already in a game' })
-      return
-    }
+  socket.on('create', async ({ cells, players } = {}) => {
+    try {
+      if (await store.getSession(socket.id)) {
+        socket.emit('createError', { message: 'You are already in a game' })
+        return
+      }
 
-    const cellCount = Number(cells)
-    const playerCount = Number(players)
+      const cellCount = Number(cells)
+      const playerCount = Number(players)
 
-    if (
-      !Number.isInteger(cellCount) ||
-      cellCount < 1 ||
-      cellCount > MAX_CELLS
-    ) {
-      socket.emit('createError', {
-        message: `Cells must be between 1 and ${MAX_CELLS}`,
+      if (!Number.isInteger(cellCount) || cellCount < 1 || cellCount > MAX_CELLS) {
+        socket.emit('createError', {
+          message: `Cells must be between 1 and ${MAX_CELLS}`,
+        })
+        return
+      }
+
+      if (!Number.isInteger(playerCount) || playerCount < 1 || playerCount > MAX_PLAYERS) {
+        socket.emit('createError', {
+          message: `Players must be between 1 and ${MAX_PLAYERS}`,
+        })
+        return
+      }
+
+      const game = await store.createGame({
+        cells: cellCount,
+        maxPlayers: playerCount,
+        colors: makeColors(playerCount),
       })
-      return
-    }
 
-    if (
-      !Number.isInteger(playerCount) ||
-      playerCount < 1 ||
-      playerCount > MAX_PLAYERS
-    ) {
-      socket.emit('createError', {
-        message: `Players must be between 1 and ${MAX_PLAYERS}`,
-      })
-      return
-    }
+      console.log(`game created: ${game.id} (${cellCount} cells, ${playerCount} players)`)
 
-    const gameId = randomUUID()
-    const game = {
-      id: gameId,
-      cells: cellCount,
-      maxPlayers: playerCount,
-      clients: [],
-      state: {},
-      colors: makeColors(playerCount),
-      nextPlayerNumber: 1,
-      finished: false,
+      // responded with the game object to the client
+      socket.emit('create', { game })
+    } catch (error) {
+      console.error(`create failed: ${error.message}`)
+      socket.emit('createError', { message: 'Could not create game' })
     }
-    // store the game in memory
-    games.set(gameId, game)
-    console.log(
-      `game created: ${gameId} (${cellCount} cells, ${playerCount} players)`,
-    )
-
-    // responded with the game object to the client
-    socket.emit('create', { game })
   })
 
   // join an existing game
-  socket.on('join', ({ gameId } = {}) => {
-    const game = games.get(gameId)
-
-    if (!game) {
-      socket.emit('joinError', { message: 'Game not found' })
-      return
-    }
-
-    // A connection can only be in one game at a time
-    const existing = playerSessions.get(socket.id)
-    if (existing) {
-      if (existing.gameId === gameId) {
-        socket.emit('join', { game })
-      } else {
-        socket.emit('joinError', { message: 'You are already in another game' })
+  socket.on('join', async ({ gameId } = {}) => {
+    try {
+      // A connection can only be in one game at a time
+      const existing = await store.getSession(socket.id)
+      if (existing) {
+        if (existing.gameId === gameId) {
+          const game = await store.getGame(gameId)
+          if (game) {
+            socket.emit('join', { game })
+          } else {
+            socket.emit('joinError', { message: 'Game not found' })
+          }
+        } else {
+          socket.emit('joinError', { message: 'You are already in another game' })
+        }
+        return
       }
-      return
+
+      const result = await store.joinGame({
+        gameId,
+        identity: socket.id,
+        clientId: socket.id,
+      })
+
+      if (!result.ok) {
+        socket.emit('joinError', { message: result.error })
+        return
+      }
+
+      // Put this socket in the game's room so we can broadcast to it
+      socket.join(gameId)
+      console.log(`joined: ${socket.id} -> ${gameId} as P${result.number} (${result.color})`)
+
+      // Tell every player in the game's room (including the newcomer)
+      await emitRoomGame(gameId)
+    } catch (error) {
+      console.error(`join failed: ${error.message}`)
+      socket.emit('joinError', { message: 'Could not join game' })
     }
-
-    if (game.finished) {
-      socket.emit('joinError', { message: 'Game has already ended' })
-      return
-    }
-
-    if (game.clients.length >= game.maxPlayers) {
-      socket.emit('joinError', { message: 'Game is full' })
-      return
-    }
-
-    const color = firstFreeColor(game)
-    if (!color) {
-      socket.emit('joinError', { message: 'No colors available' })
-      return
-    }
-
-    // Add the player and remember their game/color/number for later
-    const number = game.nextPlayerNumber++
-    game.clients.push({ clientId: socket.id, color, number })
-    playerSessions.set(socket.id, { gameId, color, number })
-
-    // Put this socket in the game's room so we can broadcast to it
-    socket.join(gameId)
-    console.log(`joined: ${socket.id} -> ${gameId} as P${number} (${color})`)
-
-    // Tell every player in the game's room (including the newcomer)
-    io.to(gameId).emit('join', { game })
   })
 
   // claim a cell
-  socket.on('play', ({ gameId, cellId } = {}) => {
-    const player = playerSessions.get(socket.id)
-    if (!player) return
+  socket.on('play', async ({ gameId, cellId } = {}) => {
+    try {
+      const player = await store.getSession(socket.id)
+      if (!player || player.gameId !== gameId) return
 
-    const game = games.get(gameId)
-    if (!game || player.gameId !== gameId) return
+      const game = await store.getGame(gameId)
+      if (!game) return
 
-    const index = Number(cellId)
-    if (!Number.isInteger(index) || index < 0 || index >= game.cells) return
+      const index = Number(cellId)
+      if (!Number.isInteger(index) || index < 0 || index >= game.cells) return
+      if (game.state[index]) return
+      if (game.finished) return
 
-    // First claim wins — never overwrite an existing color
-    if (game.state[index]) return
+      // First claim wins; the server uses its own color, not a client value.
+      const result = await store.claimCell({
+        gameId,
+        cellId: index,
+        color: player.color,
+      })
 
-    // A finished game has no playable cells.
-    if (game.finished) return
+      if (result === -1 || result === 0) return
 
-    // Use the server-side color, not anything the client sent
-    game.state[index] = player.color
-    console.log(`play: P${player.number} claimed cell ${index} in ${gameId}`)
+      const updated = await store.getGame(gameId)
+      if (!updated) return
 
-    if (Object.keys(game.state).length === game.cells) {
-      game.finished = true
-      console.log(`game over: ${gameId}`)
-      io.to(gameId).emit('gameOver', { game })
-      return
+      if (result === 2) {
+        console.log(`game over: ${gameId}`)
+        io.to(gameId).emit('gameOver', { game: updated })
+        return
+      }
+
+      console.log(`play: P${player.number} claimed cell ${index} in ${gameId}`)
+
+      // Instant feedback to the mover; the 500 ms interval broadcasts the
+      // same state to the whole room.
+      socket.emit('update', { game: updated })
+    } catch (error) {
+      console.error(`play failed: ${error.message}`)
     }
-
-    // Instant feedback to the mover; the Phase 5 interval
-    // broadcasts the same state to the whole room every 500 ms.
-    socket.emit('update', { game })
   })
 
   // Leave the current game without disconnecting the socket.
-  socket.on('leave', () => {
-    const player = playerSessions.get(socket.id)
-    if (!player) {
-      socket.emit('leaveError', { message: 'You are not in a game' })
-      return
-    }
+  socket.on('leave', async () => {
+    try {
+      const player = await store.getSession(socket.id)
+      if (!player) {
+        socket.emit('leaveError', { message: 'You are not in a game' })
+        return
+      }
 
-    // Leave the room before notifying it so the leaver does not receive
-    // the updated join event after the client resets to the lobby.
-    socket.leave(player.gameId)
-    const { game } = removePlayerFromGame(socket.id)
-    socket.emit('left', { gameId: player.gameId, gameDeleted: !game })
-    console.log(`left: ${socket.id} -> ${player.gameId}`)
+      // Leave the room before notifying it so the leaver does not receive
+      // the updated join event after the client resets to the lobby.
+      socket.leave(player.gameId)
+      const { gameDeleted } = await store.leaveGame({
+        gameId: player.gameId,
+        identity: socket.id,
+      })
+
+      socket.emit('left', { gameId: player.gameId, gameDeleted })
+      console.log(`left: ${socket.id} -> ${player.gameId}`)
+
+      if (!gameDeleted) await emitRoomGame(player.gameId)
+    } catch (error) {
+      console.error(`leave failed: ${error.message}`)
+      socket.emit('leaveError', { message: 'Could not leave game' })
+    }
   })
 
-  socket.on('disconnect', (reason) => {
+  socket.on('disconnect', async (reason) => {
     console.log(`disconnected: ${socket.id} (${reason})`)
 
-    if (!playerSessions.has(socket.id)) return
-    removePlayerFromGame(socket.id)
+    try {
+      const player = await store.getSession(socket.id)
+      if (!player) return
+
+      const { gameDeleted } = await store.leaveGame({
+        gameId: player.gameId,
+        identity: socket.id,
+      })
+
+      if (!gameDeleted) await emitRoomGame(player.gameId)
+    } catch (error) {
+      console.error(`disconnect cleanup failed: ${error.message}`)
+    }
   })
 })
 
 // Broadcast each active game's state to its room every 500 ms.
-setInterval(() => {
-  for (const game of games.values()) {
-    if (game.clients.length === 0) continue
+let broadcasting = false
+setInterval(async () => {
+  if (broadcasting) return
+  broadcasting = true
 
-    io.to(game.id).emit('update', { game })
+  try {
+    const games = await store.listGames()
+    for (const game of games) {
+      if (game.clients.length === 0) continue
+      io.to(game.id).emit('update', { game })
+    }
+  } catch (error) {
+    console.error(`broadcast failed: ${error.message}`)
+  } finally {
+    broadcasting = false
   }
 }, 500)
+
+try {
+  await connectRedis()
+  console.log('redis connected')
+} catch (error) {
+  console.error(`could not connect to redis: ${error.message}`)
+  process.exit(1)
+}
 
 server.listen(PORT, () => {
   console.log(`Server running at http://localhost:${PORT}`)
