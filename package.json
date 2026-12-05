@@ -8,9 +8,11 @@
     "start": "node server/app.js",
     "dev": "node --watch server/app.js",
     "check": "node --check server/app.js && node --check server/redis.js && node --check server/store.js && node --check app/index.js",
-    "test": "npm run check",
+    "test": "npm run check && node --test --test-concurrency=1 test/*.test.js",
     "redis:up": "docker run -d --rm --name zsquares-redis -p ${REDIS_PORT:-6379}:6379 redis:7-alpine",
-    "redis:down": "docker stop zsquares-redis"
+    "redis:down": "docker stop zsquares-redis",
+    "redis:test:up": "docker run -d --rm --name zsquares-redis-test --tmpfs /data -p ${REDIS_TEST_PORT:-6380}:6379 redis:7-alpine redis-server --save '' --appendonly no",
+    "redis:test:down": "docker stop zsquares-redis-test"
   },
   "keywords": [
     "multiplayer",
