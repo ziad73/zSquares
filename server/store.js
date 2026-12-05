@@ -326,11 +326,11 @@ async function getGame(gameId) {
   }
 }
 
-async function createGame({ cells, maxPlayers, colors }) {
+async function createGame({ cells, maxPlayers, colors, emptyGameTtlMs }) {
   const id = randomUUID()
   const createdAt = Date.now()
 
-  await redis
+  const transaction = redis
     .multi()
     .hSet(keys.game(id), {
       id,
@@ -342,7 +342,13 @@ async function createGame({ cells, maxPlayers, colors }) {
       createdAt: String(createdAt),
     })
     .sAdd(keys.games(), id)
-    .exec()
+
+  // A game that nobody joins should not stay in Redis forever.
+  if (emptyGameTtlMs > 0) {
+    transaction.pExpire(keys.game(id), emptyGameTtlMs)
+  }
+
+  await transaction.exec()
 
   return {
     id,
@@ -380,6 +386,13 @@ async function joinOrResume({ gameId, token, socketId }) {
     return { ok: false, error: result[1] }
   }
 
+  // Joining makes the game live: remove the empty-game TTL and any away TTL.
+  await redis
+    .multi()
+    .persist(keys.game(gameId))
+    .persist(keys.session(token))
+    .exec()
+
   return {
     ok: true,
     resumed: code === 2,
@@ -398,7 +411,7 @@ async function claimCell({ gameId, cellId, color }) {
   return Number(result)
 }
 
-async function disconnectPlayer({ token, socketId, graceMs }) {
+async function disconnectPlayer({ token, socketId, graceMs, awayTtlMs }) {
   const session = await getSession(token)
   if (!session) return null
 
@@ -418,6 +431,11 @@ async function disconnectPlayer({ token, socketId, graceMs }) {
   })
 
   if (Number(result[0]) === 0) return null
+
+  // Safety net for the sweeper: a session that is only waiting for a reconnect
+  // does not need to live forever.
+  const ttl = Number(awayTtlMs) || graceMs * 3
+  await redis.pExpire(keys.session(token), ttl)
 
   return {
     gameId: String(result[1]),
@@ -557,6 +575,7 @@ async function reconcileOnBoot({ graceMs }) {
           socketId: '',
         })
         .zAdd(keys.reconnects(), { score: deadline, value: token })
+        .pExpire(sessionKey, graceMs * 3)
         .exec()
 
       reconciled += 1
@@ -564,6 +583,121 @@ async function reconcileOnBoot({ graceMs }) {
   } while (cursor !== '0')
 
   return reconciled
+}
+
+// Remove the game's keys and its id from the games set.
+async function deleteGame(gameId) {
+  await redis
+    .multi()
+    .del([keys.game(gameId), keys.clients(gameId), keys.state(gameId)])
+    .sRem(keys.games(), gameId)
+    .exec()
+}
+
+// Periodic safety net for data the normal lifecycle may miss: games whose
+// metadata expired, games that were created but never joined, finished games
+// with no remaining players, and sessions whose game/client is gone.
+async function cleanup({ now = Date.now(), emptyGameTtlMs = 0 } = {}) {
+  const ids = await redis.sMembers(keys.games())
+  let gamesRemoved = 0
+  let sessionsRemoved = 0
+
+  for (const id of ids) {
+    const meta = await redis.hGetAll(keys.game(id))
+
+    // The keys expired (for example, an unjoined game's TTL) but the set id
+    // is still around. Delete any leftovers and drop the id.
+    if (!meta.id) {
+      await deleteGame(id)
+      gamesRemoved += 1
+      continue
+    }
+
+    const clientMap = await redis.hGetAll(keys.clients(id))
+    const clients = Object.values(clientMap).map(parseClient)
+
+    if (clients.length === 0) {
+      const createdAt = Number(meta.createdAt) || 0
+      if (now - createdAt >= emptyGameTtlMs) {
+        await deleteGame(id)
+        gamesRemoved += 1
+      }
+      continue
+    }
+
+    // A client with no session key cannot reconnect or play. This can happen
+    // if an away session outlived its TTL before the sweeper finalized it.
+    // Reuse the normal remove path so slots and active cells are freed.
+    let gameDeleted = false
+    for (const token of Object.keys(clientMap)) {
+      if (await redis.exists(keys.session(token))) continue
+
+      const result = await leaveGame({ gameId: id, token })
+      if (result.gameDeleted) {
+        gameDeleted = true
+        gamesRemoved += 1
+        break
+      }
+    }
+
+    if (gameDeleted) continue
+
+    const remaining = Object.values(
+      await redis.hGetAll(keys.clients(id)),
+    ).map(parseClient)
+
+    // Normally the last player to leave deletes a finished game. Keep this
+    // defensive path in case that update was interrupted.
+    if (
+      remaining.length === 0 ||
+      (meta.finished === '1' && remaining.every((client) => client.left))
+    ) {
+      await deleteGame(id)
+      gamesRemoved += 1
+    }
+  }
+
+  let cursor = '0'
+
+  do {
+    const reply = await redis.scan(cursor, {
+      MATCH: 'zsquares:session:*',
+      COUNT: 100,
+    })
+    cursor = String(reply.cursor)
+
+    for (const rawKey of reply.keys) {
+      const sessionKey = String(rawKey)
+      const token = sessionKey.slice('zsquares:session:'.length)
+      const session = await redis.hGetAll(sessionKey)
+      let orphan = !session.gameId
+
+      if (!orphan) {
+        const meta = await redis.hGetAll(keys.game(session.gameId))
+        if (!meta.id) {
+          orphan = true
+        } else {
+          const clientJson = await redis.hGet(
+            keys.clients(session.gameId),
+            token,
+          )
+          if (!clientJson) orphan = true
+          else orphan = parseClient(clientJson).left === true
+        }
+      }
+
+      if (orphan) {
+        await redis
+          .multi()
+          .del(sessionKey)
+          .zRem(keys.reconnects(), token)
+          .exec()
+        sessionsRemoved += 1
+      }
+    }
+  } while (cursor !== '0')
+
+  return { gamesRemoved, sessionsRemoved }
 }
 
 export const store = {
@@ -579,4 +713,5 @@ export const store = {
   dropSession,
   listDueReconnects,
   reconcileOnBoot,
+  cleanup,
 }
