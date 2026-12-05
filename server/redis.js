@@ -13,8 +13,8 @@ export const keys = {
   game: (gameId) => `zsquares:game:${gameId}`,
   clients: (gameId) => `zsquares:game:${gameId}:clients`,
   state: (gameId) => `zsquares:game:${gameId}:state`,
-  session: (identity) => `zsquares:session:${identity}`,
-  expirations: () => 'zsquares:expirations',
+  session: (token) => `zsquares:session:${token}`,
+  reconnects: () => 'zsquares:reconnects',
 }
 
 export async function connectRedis() {
