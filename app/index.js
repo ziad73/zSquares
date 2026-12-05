@@ -1,5 +1,4 @@
 // manage UI and trigger/receive events from the server
-const socket = io()
 
 // Keep these in sync with MAX_CELLS/MAX_PLAYERS in server/app.js and index.html.
 const MAX_CELLS = 200
@@ -7,11 +6,79 @@ const MAX_PLAYERS = 8
 const BOARD_HINT = 'Click or tap an empty cell to claim it for your color.'
 const GAME_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const SESSION_TOKEN_KEY = 'zsquares:session-token'
+
+// --- Per-tab session token ---
+// The token is generated once per tab and kept in sessionStorage, so a reload
+// can resume the same player while a new tab gets a new identity.
+
+function readSessionToken() {
+  try {
+    const stored = sessionStorage.getItem(SESSION_TOKEN_KEY)
+    return stored && GAME_ID_PATTERN.test(stored) ? stored : null
+  } catch {
+    // Storage can be unavailable (private mode, sandboxed frame):
+    // fall back to an in-memory token for this page load.
+    return null
+  }
+}
+
+function writeSessionToken(token) {
+  try {
+    sessionStorage.setItem(SESSION_TOKEN_KEY, token)
+  } catch {
+    // Ignore: the page still works, it just cannot resume after a reload.
+  }
+}
+
+function createSessionToken() {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return crypto.randomUUID()
+  }
+
+  const bytes = new Uint8Array(16)
+
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.getRandomValues === 'function'
+  ) {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256)
+    }
+  }
+
+  // RFC 4122 version 4 layout.
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+
+  const hex = Array.from(bytes, (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+let sessionToken = readSessionToken() ?? createSessionToken()
+writeSessionToken(sessionToken)
+
+// The auth callback runs on every (re)connect, so a rotated token is used
+// without rebuilding the socket.
+const socket = io({ auth: (callback) => callback({ token: sessionToken }) })
+
+function rotateSessionToken() {
+  sessionToken = createSessionToken()
+  writeSessionToken(sessionToken)
+  return sessionToken
+}
 
 // --- DOM references ---
 const statusEl = document.getElementById('status')
 const statusText = document.getElementById('status-text')
-const clientIdEl = document.getElementById('client-id')
 
 const newGameForm = document.getElementById('new-game-form')
 const cellsInput = document.getElementById('cells-input')
@@ -89,12 +156,47 @@ let gameOverShownForGameId = null
 
 let copyFeedbackTimer = null
 
+// Connection notice state.
+let statusResetTimer = null
+let baseStatus = { state: 'connecting', text: 'Connecting…' }
+
+// True while this tab is recovering from a dropped connection. Used to pick
+// between "Reconnected" and "Session restored" wording.
+let wasReconnecting = false
+
+// Initial connection failures show a dialog; reconnect attempts do not.
+let hasConnectedOnce = false
+
+// Set when another tab takes over this tab's session.
+let sessionReplaced = false
+let pendingReconnectNotice = null
+
+// Guards the automatic return to the game this token is already in.
+let returningToCurrentGame = false
+
 // --- Helpers ---
 
-// Update the connection status line (connecting / online / offline).
-function setStatus(state, text) {
+function paintStatus(state, text) {
   statusEl.dataset.state = state
   statusText.textContent = text
+}
+
+// Update the persistent connection status line (connecting / online / offline).
+function setStatus(state, text) {
+  baseStatus = { state, text }
+  clearTimeout(statusResetTimer)
+  statusResetTimer = null
+  paintStatus(state, text)
+}
+
+// Show a temporary message in the status line, then restore the base status.
+function flashStatus(state, text, duration = 3000) {
+  clearTimeout(statusResetTimer)
+  paintStatus(state, text)
+  statusResetTimer = setTimeout(() => {
+    statusResetTimer = null
+    paintStatus(baseStatus.state, baseStatus.text)
+  }, duration)
 }
 
 // Keep the landing content and in-game controls mutually exclusive.
@@ -230,6 +332,14 @@ function colorIndex(client) {
   return String(Math.max(0, Math.min(7, (client.number - 1) % 8)))
 }
 
+// "away" means the tab dropped but still holds its slot during the grace
+// window. "left" means the player left a finished game (the board is kept).
+function playerPresence(client) {
+  if (client.left) return 'left'
+  if (client.connected === false) return 'away'
+  return null
+}
+
 // Put the current game id in the address bar and share field.
 function setGameUrl(gameId) {
   const url = new URL(location.href)
@@ -298,6 +408,7 @@ function resetToLobby() {
   boardLayoutKey = ''
   gameOverShownForGameId = null
   leaving = false
+  returningToCurrentGame = false
 
   if (leaveDialog.open) leaveDialog.close()
   if (gameOverDialog.open) gameOverDialog.close()
@@ -356,6 +467,19 @@ function joinGame(gameId, { fromDialog = false } = {}) {
 
   socket.emit('join', { gameId })
   return true
+}
+
+// The token is already in a different game. Let the server resolve that
+// session (no gameId) and put this tab back into it.
+function resumeCurrentGame() {
+  if (!socket.connected || returningToCurrentGame) return
+
+  returningToCurrentGame = true
+  newGameBtn.disabled = true
+  joinGameBtn.disabled = true
+  joinGameBtn.textContent = 'Returning…'
+  flashStatus('connecting', 'Returning to your current game…', 4000)
+  socket.emit('join', {})
 }
 
 // Choose a near-square layout that stays readable on small screens.
@@ -471,9 +595,10 @@ function renderScores() {
   scoresEl.hidden = false
   scoresEl.replaceChildren(
     ...game.clients.map((client) => {
+      const presence = playerPresence(client)
       const chip = document.createElement('span')
       chip.className = 'score-chip'
-      if (client.left) chip.classList.add('score-chip--offline')
+      if (presence) chip.classList.add('score-chip--offline')
 
       const swatch = document.createElement('span')
       swatch.className = 'swatch'
@@ -482,7 +607,16 @@ function renderScores() {
       const label = document.createElement('span')
       label.textContent = `P${client.number}: ${counts.get(client.number)}`
 
-      chip.append(swatch, label)
+      const parts = [swatch, label]
+
+      if (presence) {
+        const tag = document.createElement('span')
+        tag.className = `offline-tag offline-tag--${presence}`
+        tag.textContent = `(${presence})`
+        parts.push(tag)
+      }
+
+      chip.append(...parts)
       return chip
     }),
   )
@@ -561,9 +695,10 @@ function renderGame() {
   playersEl.hidden = false
   playersEl.replaceChildren(
     ...game.clients.map((client) => {
+      const presence = playerPresence(client)
       const item = document.createElement('li')
       item.className = 'player'
-      if (client.left) item.classList.add('player--offline')
+      if (presence) item.classList.add('player--offline')
 
       const dot = document.createElement('span')
       dot.className = 'color-dot'
@@ -574,9 +709,18 @@ function renderGame() {
         client.clientId === socket.id
           ? `P${client.number} (you)`
           : `P${client.number}`
-      label.textContent = client.left ? `${name} (left)` : name
+      label.textContent = name
 
-      item.append(dot, label)
+      const parts = [dot, label]
+
+      if (presence) {
+        const tag = document.createElement('span')
+        tag.className = `offline-tag offline-tag--${presence}`
+        tag.textContent = `(${presence})`
+        parts.push(tag)
+      }
+
+      item.append(...parts)
       return item
     }),
   )
@@ -599,20 +743,35 @@ socket.on('connect', () => {
 })
 
 // Custom server event carrying the id assigned to this connection.
-socket.on('connected', ({ clientId }) => {
-  clientIdEl.textContent = clientId
-  setStatus('online', 'Connected')
+socket.on('connected', () => {
+  const reconnecting = wasReconnecting
+  const notice = pendingReconnectNotice
+  const gameId = new URL(location.href).searchParams.get('gameId')
+  const willJoin = Boolean(gameId) && !joinDialog.open && !newGameDialog.open
+
+  hasConnectedOnce = true
+  pendingReconnectNotice = null
+
+  setStatus(
+    'online',
+    reconnecting && willJoin ? 'Reconnected — syncing…' : 'Connected',
+  )
+
+  if (notice) flashStatus('online', notice, 5000)
+
   setConnected(true)
   creating = false
 
   // If this page was opened from a shared link, join that game.
-  const gameId = new URL(location.href).searchParams.get('gameId')
-  if (gameId && !joinDialog.open && !newGameDialog.open) joinGame(gameId)
+  if (willJoin) {
+    joinGame(gameId)
+  } else {
+    wasReconnecting = false
+  }
 })
 
 // Initial connection failed (server down, wrong URL, etc.).
 socket.on('connect_error', (err) => {
-  clientIdEl.textContent = '—'
   setStatus('offline', `Connection failed: ${err.message}`)
   myColor = null
   creating = false
@@ -623,18 +782,31 @@ socket.on('connect_error', (err) => {
   resetNewGameDialog()
   setConnected(false)
   renderCells()
-  showFailure('Connection Failed', err.message)
+
+  if (!hasConnectedOnce) {
+    showFailure('Connection Failed', err.message)
+  }
 })
 
 // Connection was lost after it had been established.
 socket.on('disconnect', (reason) => {
+  // The server closes a replaced socket without reconnecting it. Rotate the
+  // token, return to the lobby, and connect again as a fresh identity.
+  if (sessionReplaced) {
+    sessionReplaced = false
+    wasReconnecting = true
+    setStatus('connecting', 'Returning to lobby…')
+    setTimeout(() => socket.connect(), 0)
+    return
+  }
+
   const wasLeaving = leaving
   leaving = false
   resetLeaveDialog()
   if (leaveDialog.open) leaveDialog.close()
   if (wasLeaving) resetToLobby()
 
-  clientIdEl.textContent = '—'
+  wasReconnecting = !wasLeaving
   setStatus('offline', `Disconnected (${reason})`)
   myColor = null
   creating = false
@@ -655,8 +827,20 @@ socket.on('disconnect', (reason) => {
   }
 })
 
+// Another tab opened the same game with this token and took the session.
+socket.on('session-replaced', ({ message } = {}) => {
+  sessionReplaced = true
+  rotateSessionToken()
+  resetToLobby()
+  pendingReconnectNotice =
+    message || 'This game was opened in another tab. You are back in the lobby.'
+})
+
 // Manager-level reconnect events
-socket.io.on('reconnect_attempt', () => setStatus('connecting', 'Reconnecting…'))
+socket.io.on('reconnect_attempt', (attempt) => {
+  wasReconnecting = true
+  setStatus('connecting', `Reconnecting… (attempt ${attempt})`)
+})
 socket.io.on('reconnect', () => setStatus('connecting', 'Reconnected — syncing…'))
 socket.io.on('reconnect_failed', () => {
   setStatus('offline', 'Could not reconnect')
@@ -874,9 +1058,13 @@ socket.on('leaveError', ({ message }) => {
   showFailure('Could Not Leave Game', message)
 })
 
-socket.on('join', ({ game: joinedGame }) => {
+socket.on('join', ({ game: joinedGame, resumed = false }) => {
+  const reconnecting = wasReconnecting
+
   game = joinedGame
   joiningFromDialog = false
+  returningToCurrentGame = false
+  wasReconnecting = false
   joinGameBtn.textContent = 'Join Game'
   joinSubmit.disabled = false
   joinSubmit.textContent = 'Join'
@@ -891,16 +1079,50 @@ socket.on('join', ({ game: joinedGame }) => {
   }
 
   renderGame()
+
+  // Do not overwrite a "session restored" flash with a routine room update.
+  if (resumed || reconnecting) {
+    setStatus('online', 'Connected')
+  }
+
+  if (resumed) {
+    const me = joinedGame.clients.find(
+      (client) => client.clientId === socket.id,
+    )
+    const prefix = reconnecting ? 'Reconnected' : 'Session restored'
+    flashStatus(
+      'online',
+      me ? `${prefix} as P${me.number}.` : `${prefix}.`,
+      3500,
+    )
+  }
 })
 
 socket.on('joinError', ({ message }) => {
   const wasFromDialog = joiningFromDialog
+  const wasReturning = returningToCurrentGame
+
   joiningFromDialog = false
+  returningToCurrentGame = false
+  wasReconnecting = false
   joinGameBtn.textContent = 'Join Game'
   setConnected(socket.connected)
+  if (socket.connected) setStatus('online', 'Connected')
   joinSubmit.disabled = false
   joinSubmit.textContent = 'Join'
   joinCancel.disabled = false
+
+  // The token already belongs to another live game. Ignore the link that was
+  // followed and put this tab back into its current game instead.
+  if (
+    message === 'You are already in another game' &&
+    socket.connected &&
+    !wasReturning
+  ) {
+    if (joinDialog.open) joinDialog.close()
+    resumeCurrentGame()
+    return
+  }
 
   if (wasFromDialog && joinDialog.open) {
     showJoinError(message)

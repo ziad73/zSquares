@@ -11,12 +11,17 @@
     <main class="app">
       <h1>Multiplayer Cells</h1>
 
-      <p id="status" class="status" data-state="connecting">
+      <p
+        id="status"
+        class="status"
+        data-state="connecting"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
         <span class="dot"></span>
         <span id="status-text">Connecting…</span>
       </p>
-
-      <p class="client-id">Client ID: <code id="client-id">—</code></p>
 
       <hr class="divider" />
 

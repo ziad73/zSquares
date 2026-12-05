@@ -139,7 +139,6 @@ input[type='number'],
   }
 }
 
-.client-id,
 .game-line {
   margin: 0;
   color: var(--muted);
@@ -171,7 +170,6 @@ input[type='number'],
   color: var(--muted);
 }
 
-.client-id code,
 .game-line code {
   padding: 2px 6px;
   color: var(--accent);
@@ -401,8 +399,15 @@ input[type='number'],
 }
 
 .offline-tag {
-  color: var(--danger);
   font-size: 12px;
+}
+
+.offline-tag--away {
+  color: var(--warn);
+}
+
+.offline-tag--left {
+  color: var(--danger);
 }
 
 .color-dot {
